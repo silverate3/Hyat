@@ -3,7 +3,7 @@ on:
   push:
   workflow_dispatch:
 permissions:
-  contents: read
+  contents: write
 jobs:
   apk:
     runs-on: ubuntu-latest
@@ -21,9 +21,27 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
-      - run: gradle :app:assembleDebug --no-daemon
+      - name: Build debug APK
+        shell: bash
+        run: |
+          set -o pipefail
+          gradle :app:assembleDebug --no-daemon --console=plain 2>&1 | tee build.log
+      - name: Show build errors
+        if: failure()
+        shell: bash
+        run: |
+          MSG=$(grep -E -i "error|what went wrong|failed" -A2 build.log | head -40 | sed 's/%/%25/g' | awk '{printf "%s%%0A",$0}')
+          echo "::error title=Build errors::$MSG"
       - run: cp app/build/outputs/apk/debug/app-debug.apk Hyat.apk
       - uses: actions/upload-artifact@v4
         with:
           name: Hyat-APK
           path: Hyat.apk
+      - name: Publish APK to Releases
+        if: github.ref == 'refs/heads/main'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete latest --cleanup-tag -y || true
+          gh release create latest Hyat.apk --target "$GITHUB_SHA" --title "Hyat - آخر بناء" --notes "نسخة debug للتجربة. commit: $GITHUB_SHA" --prerelease
